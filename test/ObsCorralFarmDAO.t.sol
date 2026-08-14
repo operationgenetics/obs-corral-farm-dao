@@ -106,9 +106,8 @@ contract ObsCorralFarmDAOTest is Test {
 
         uint256 nonce = corralDAO.robotExecutionNonce();
         string memory missionStr = "Deploying coral funds";
-        bytes memory missionBytes = bytes(missionStr);
         
-        bytes32 messageHash = keccak256(abi.encodePacked(robot, address(mockDai), member1, uint256(500 * 10**18), nonce, missionBytes));
+        bytes32 messageHash = keccak256(abi.encodePacked(robot, address(mockDai), member1, 500 * 10**18, nonce, missionStr));
         bytes memory signature = abi.encodePacked(messageHash, hex"01");
 
         vm.prank(robot);
