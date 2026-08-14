@@ -105,13 +105,13 @@ contract ObsCorralFarmDAOTest is Test {
         mockDai.mint(address(corralDAO), 1000 * 10**18);
 
         uint256 nonce = corralDAO.robotExecutionNonce();
-        string memory missionStr = "Deploying coral funds";
-        bytes32 messageHash = keccak256(abi.encodePacked(robot, address(mockDai), member1, 500 * 10**18, nonce, missionStr));
+        bytes memory missionBytes = bytes("Deploying coral funds");
+        bytes32 messageHash = keccak256(abi.encodePacked(robot, address(mockDai), member1, uint256(500 * 10**18), nonce, missionBytes));
         bytes memory signature = abi.encodePacked(messageHash, hex"01");
 
         vm.prank(robot);
         corralDAO.executeRobotOperationsWithPQC(
-            address(mockDai), member1, 500 * 10**18, nonce, missionStr, signature
+            address(mockDai), member1, 500 * 10**18, nonce, "Deploying coral funds", signature
         );
 
         assertEq(mockDai.balanceOf(member1), 500 * 10**18);
