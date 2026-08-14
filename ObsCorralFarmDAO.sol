@@ -14,6 +14,7 @@ contract ObsCorralFarmDAO {
     struct Member {
         bool joined;
         bool active;
+        bool scubaCertified;
         uint256 lastClaimMonth;
         uint256 joinTimestamp;
     }
@@ -45,7 +46,7 @@ contract ObsCorralFarmDAO {
     address public constant MASTER_CONTROLLER_WALLET = 0xBe53702c6f57aF155410f883f38f92414d39E3d5;
     IBindingCurveToken public immutable obsToken;
     
-    string public constant DAO_MISSION = "Autonomous Tesla semis operating out of our Tucson Arizona mega-facility transport temperature-controlled eco-friendly coral fragments and AI-formulated quantum-tested underwater glue ('Pégalo') to coastlines nationwide. Members propose optimal scuba deployment locations and headcounts to prevent congestion. Members can never be kicked; they may only burn their membership to open slots. Larval seeding (coral IVF) activates once half of the direct air capture DAO funds are deployed. All members must be scuba certified before diving.";
+    string public constant DAO_MISSION = unicode"ObsCorral Farm DAO operates the largest coral facility on earth out of Tucson, Arizona. Autonomous Tesla semis load temperature-controlled coral fragments and AI-formulated, quantum-tested eco-friendly underwater glue ('Pégalo') for distribution to coastlines nationwide. Smaller off-grid regional facilities are deployed as needed. Members propose optimal scuba deployment locations, headcounts, and paid member ocean trips to prevent congestion. Larval seeding (coral IVF) is funded directly from treasury milestones after hitting 5 billion DAI. Members cannot be kicked; they may only burn their membership to open slots. All members must be scuba certified before their first dive.";
     
     uint256 public constant FUNDING_GOAL_DAI = 5_000_000_000 * 10**18;
     uint256 public constant MONTHLY_LP_GRANT = 100 * 10**18;
@@ -79,12 +80,12 @@ contract ObsCorralFarmDAO {
     mapping(uint256 => CorralLogisticsLog) public corralDeployments;
     uint256 public totalCoralFragmentsDeployed;
 
-    // Larval Seeding (Coral IVF) tracking linked to DAC funds milestone
+    // Larval Seeding (Coral IVF) tracking unlocked via bonding curve milestone
     bool public coralIvFUnlocked = false;
-    uint256 public totalIvFFundingAllocated;
 
     event MemberJoined(address indexed member, uint256 timestamp);
     event MemberBurned(address indexed member, uint256 timestamp);
+    event ScubaCertificationVerified(address indexed member, uint256 timestamp);
     event LPtokensIssued(address indexed member, uint256 month, uint256 amount);
     event ProposalCreated(uint256 indexed proposalId, address indexed proposer, string description, uint256 headcount, uint256 budget, uint256 deadline);
     event Voted(uint256 indexed proposalId, address indexed voter, bool support, uint256 weight);
@@ -111,6 +112,7 @@ contract ObsCorralFarmDAO {
         members[msg.sender] = Member({
             joined: true,
             active: true,
+            scubaCertified: false,
             lastClaimMonth: _getCurrentMonth(),
             joinTimestamp: block.timestamp
         });
@@ -120,6 +122,12 @@ contract ObsCorralFarmDAO {
 
         emit MemberJoined(msg.sender, block.timestamp);
         _claimMonthlyLP(msg.sender);
+    }
+
+    function verifyScubaCertification(address memberAddress) external onlyMasterController {
+        require(members[memberAddress].joined && members[memberAddress].active, "Not an active member");
+        members[memberAddress].scubaCertified = true;
+        emit ScubaCertificationVerified(memberAddress, block.timestamp);
     }
 
     function burnMembership() external {
@@ -220,10 +228,9 @@ contract ObsCorralFarmDAO {
         return false;
     }
 
-    function unlockCoralIvF(uint256 dacFundsUtilized) external onlyMasterController {
-        require(fundsUnlocked, "Funds not unlocked");
+    function unlockCoralIvF() external onlyMasterController {
+        require(fundsUnlocked, "Funds not unlocked via 5B DAI bonding curve");
         require(!coralIvFUnlocked, "Already unlocked");
-        require(dacFundsUtilized >= (FUNDING_GOAL_DAI / 2), "DAC funds threshold not met");
         
         coralIvFUnlocked = true;
         emit CoralIvFUnlocked(block.timestamp, "CORAL_IVF_LARVAL_SEEDING_ACTIVATED");
