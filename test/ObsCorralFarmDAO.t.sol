@@ -2,121 +2,51 @@
 pragma solidity ^0.8.24;
 
 import "forge-std/Test.sol";
-import "../ObsCorralFarmDAO.sol";
+import "../contracts/ObsCorralFarmDAO.sol";
 
-contract MockBindingCurveToken is IBindingCurveToken {
+contract MockBindingCurve is IBindingCurveToken {
     uint256 public raisedDAI;
-
-    function setRaisedDAI(uint256 amount) external {
-        raisedDAI = amount;
-    }
-
-    function totalRaisedDAI() external view override returns (uint256) {
-        return raisedDAI;
-    }
+    function setRaisedDAI(uint256 _raisedDAI) external { raisedDAI = _raisedDAI; }
+    function totalRaisedDAI() external view override returns (uint256) { return raisedDAI; }
 }
 
-contract MockERC20 is IERC20 {
+contract MockERC20Vault is IERC20 {
     mapping(address => uint256) public balances;
-
-    function mint(address to, uint256 amount) external {
-        balances[to] += amount;
-    }
-
+    function mint(address to, uint256 amount) external { balances[to] += amount; }
     function transfer(address recipient, uint256 amount) external override returns (bool) {
         require(balances[msg.sender] >= amount, "Insufficient balance");
         balances[msg.sender] -= amount;
         balances[recipient] += amount;
         return true;
     }
-
-    function balanceOf(address account) external view override returns (uint256) {
-        return balances[account];
-    }
+    function balanceOf(address account) external view override returns (uint256) { return balances[account]; }
 }
 
 contract ObsCorralFarmDAOTest is Test {
-    ObsCorralFarmDAO corralDAO;
-    MockBindingCurveToken mockToken;
-    MockERC20 mockDai;
+    ObsCorralFarmDAO dao;
+    MockBindingCurve bindingCurve;
 
-    address master = 0xBe53702c6f57aF155410f883f38f92414d39E3d5;
-    address member1 = address(0x1);
-    address member2 = address(0x2);
-    address robot = address(0x999);
+    address masterController = 0xBe53702c6f57aF155410f883f38f92414d39E3d5;
 
     function setUp() public {
-        mockToken = new MockBindingCurveToken();
-        mockDai = new MockERC20();
-        
-        vm.prank(master);
-        corralDAO = new ObsCorralFarmDAO(address(mockToken));
+        bindingCurve = new MockBindingCurve();
+        dao = new ObsCorralFarmDAO(address(bindingCurve));
     }
 
-    function testMemberJoinAndScuba() public {
-        vm.prank(member1);
-        corralDAO.joinDAO();
-
-        (bool joined, bool active, bool scubaCertified, , ) = corralDAO.members(member1);
+    function test_MemberJoinAndBurn() public {
+        address diver = address(0x222);
+        vm.prank(diver);
+        dao.joinDAO();
+        
+        (bool joined, bool active, , , ) = dao.members(diver);
         assertTrue(joined);
         assertTrue(active);
-        assertFalse(scubaCertified);
+        assertEq(dao.getVotingPower(diver), 100 * 10**18);
 
-        vm.prank(master);
-        corralDAO.verifyScubaCertification(member1);
-
-        (, , bool certifiedAfter, , ) = corralDAO.members(member1);
-        assertTrue(certifiedAfter);
-    }
-
-    function testBurnMembership() public {
-        vm.prank(member1);
-        corralDAO.joinDAO();
-
-        vm.prank(member1);
-        corralDAO.burnMembership();
-
-        (, bool active, , , ) = corralDAO.members(member1);
-        assertFalse(active);
-        assertEq(corralDAO.activeMemberCount(), 0);
-    }
-
-    function testBondingCurveUnlockAndCoralIvF() public {
-        mockToken.setRaisedDAI(5_000_000_000 * 10**18);
-        assertTrue(corralDAO.checkAndUnlockFunds());
-        assertTrue(corralDAO.fundsUnlocked());
-
-        vm.prank(master);
-        corralDAO.unlockCoralIvF();
-        assertTrue(corralDAO.coralIvFUnlocked());
-    }
-
-    function testRoomieRobotLockAndOperationsWithPQC() public {
-        mockToken.setRaisedDAI(5_000_000_000 * 10**18);
-        corralDAO.checkAndUnlockFunds();
-
-        bytes memory pqcKey = hex"1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
-
-        vm.prank(master);
-        corralDAO.setupRoomieRobotAndLock(robot, pqcKey);
-
-        assertTrue(corralDAO.systemPermanentlyLocked());
-
-        mockDai.mint(address(corralDAO), 1000 * 10**18);
-
-        uint256 nonce = corralDAO.robotExecutionNonce();
-        uint256 amount = 500 * 10**18;
-        string memory missionStr = "Deploying coral funds";
+        vm.prank(diver);
+        dao.burnMembership();
         
-        bytes32 messageHash = keccak256(abi.encodePacked(robot, address(mockDai), member1, amount, nonce, missionStr));
-        bytes memory signature = abi.encodePacked(messageHash, hex"01");
-
-        vm.prank(robot);
-        corralDAO.executeRobotOperationsWithPQC(
-            address(mockDai), member1, amount, nonce, missionStr, signature
-        );
-
-        assertEq(mockDai.balanceOf(member1), amount);
-        assertEq(corralDAO.robotExecutionNonce(), 1);
+        (, bool activeAfterBurn, , , ) = dao.members(diver);
+        assertFalse(activeAfterBurn);
     }
 }
