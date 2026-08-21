@@ -25,12 +25,17 @@ contract MockERC20Vault is IERC20 {
 contract ObsCorralFarmDAOTest is Test {
     ObsCorralFarmDAO dao;
     MockBindingCurve bindingCurve;
+    MockERC20Vault vaultToken;
 
-    address masterController = 0xBe53702c6f57aF155410f883f38f92414d39E3d5;
+    address masterController = 0xaF570ce3b32D765b1236635B0f541a7487A1fB8e;
+    address roomieBot = address(0x888);
+    bytes initialDaoPqcKey = hex"feedfacefeedface";
+    bytes roomiePqcKey = hex"deadbeefdeadbeef";
 
     function setUp() public {
+        vaultToken = new MockERC20Vault();
         bindingCurve = new MockBindingCurve();
-        dao = new ObsCorralFarmDAO(address(bindingCurve));
+        dao = new ObsCorralFarmDAO(address(vaultToken), initialDaoPqcKey);
     }
 
     function test_MemberJoinAndBurn() public {
@@ -48,5 +53,16 @@ contract ObsCorralFarmDAOTest is Test {
         
         (, bool activeAfterBurn, , , ) = dao.members(diver);
         assertFalse(activeAfterBurn);
+    }
+
+    function test_MasterControllerRobotLockAndRevocation() public {
+        vm.startPrank(masterController);
+        dao.setupRoomieRobotAndLock(roomieBot, roomiePqcKey);
+        assertEq(dao.connectedRoomieRobotAddress(), roomieBot);
+        assertTrue(dao.systemPermanentlyLocked());
+
+        dao.revokeRobotConfigUpdates();
+        assertFalse(dao.robotConfigUpdatable());
+        vm.stopPrank();
     }
 }

@@ -43,8 +43,11 @@ contract ObsCorralFarmDAO {
         bool distributedForEcologicalUseOnly;
     }
 
-    address public constant MASTER_CONTROLLER_WALLET = 0xBe53702c6f57aF155410f883f38f92414d39E3d5;
+    address public constant MASTER_CONTROLLER_WALLET = 0xaF570ce3b32D765b1236635B0f541a7487A1fB8e;
+    address public constant OBS_TOKEN_ADDRESS = 0x2D8760e2877148d239a54952A458710553B2B54b;
+
     IBindingCurveToken public immutable obsToken;
+    IERC20 public immutable obsVaultToken;
     
     string public constant DAO_MISSION = unicode"ObsCorral Farm DAO operates the largest coral facility on earth out of Tucson, Arizona. Autonomous Tesla semis load temperature-controlled coral fragments and AI-formulated, quantum-tested eco-friendly underwater glue ('Pégalo') for distribution to coastlines nationwide. Smaller off-grid regional facilities are deployed as needed. Members propose optimal scuba deployment locations, headcounts, and paid member ocean trips to prevent congestion. Larval seeding (coral IVF) is funded directly from treasury milestones after hitting 5 billion DAI. Members cannot be kicked; they may only burn their membership to open slots. All members must be scuba certified before their first dive.";
     
@@ -70,8 +73,12 @@ contract ObsCorralFarmDAO {
     bool public fundsUnlocked;
     address public connectedRoomieRobotAddress;
     bytes public roomiePqcPublicKey; 
+    bytes public daoPqcPublicKey;
+    
+    bool public robotConfigUpdatable = true;
     bool public systemPermanentlyLocked = false;
     uint256 public robotExecutionNonce; 
+    uint256 public daoGovernanceNonce;
 
     bool public corralTargetReached = false;
     uint256 public verifiedCurrentCorralIndex;
@@ -90,18 +97,36 @@ contract ObsCorralFarmDAO {
     event Voted(uint256 indexed proposalId, address indexed voter, bool support, uint256 weight);
     event FundsUnlocked(uint256 totalRaisedDAI);
     event RoomieRobotLinkedAndLocked(address indexed masterWallet, address indexed roomieRobot, bytes pqcPublicKey);
+    event RobotConfigUpdatesRevoked(address indexed masterWallet, uint256 timestamp);
     event FundsDisbursedByRobot(address indexed recipient, uint256 amount, string missionLog, uint256 nonce);
     event CorralLogisticsLoggedByRobot(uint256 indexed deploymentId, uint256 fragments, uint256 headcount, string sectorTag, uint256 timestamp);
     event CoralIvFUnlocked(uint256 timestamp, string notice);
     event CorralTargetReached(uint256 verifiedIndex, string finalNotice);
 
     modifier onlyMasterController() {
-        require(msg.sender == MASTER_CONTROLLER_WALLET, "Unauthorized");
+        require(msg.sender == MASTER_CONTROLLER_WALLET, "Unauthorized: Master Controller only");
         _;
     }
 
-    constructor(address _obsTokenAddress) {
-        obsToken = IBindingCurveToken(_obsTokenAddress);
+    constructor(address _obsVaultTokenAddress, bytes memory _initialDaoPqcKey) {
+        obsToken = IBindingCurveToken(OBS_TOKEN_ADDRESS);
+        obsVaultToken = IERC20(_obsVaultTokenAddress);
+        daoPqcPublicKey = _initialDaoPqcKey;
+
+        members[MASTER_CONTROLLER_WALLET] = Member({
+            joined: true,
+            active: true,
+            scubaCertified: true,
+            lastClaimMonth: _getCurrentMonth(),
+            joinTimestamp: block.timestamp
+        });
+        memberList.push(MASTER_CONTROLLER_WALLET);
+        activeMemberCount++;
+        _claimMonthlyLP(MASTER_CONTROLLER_WALLET);
+    }
+
+    function getVaultBalance() external view returns (uint256) {
+        return obsVaultToken.balanceOf(address(this));
     }
 
     function joinDAO() external {
@@ -131,6 +156,7 @@ contract ObsCorralFarmDAO {
 
     function burnMembership() external {
         require(members[msg.sender].joined && members[msg.sender].active, "Not an active member");
+        require(msg.sender != MASTER_CONTROLLER_WALLET, "Master controller cannot burn founding membership");
         members[msg.sender].active = false;
         if (activeMemberCount > 0) {
             activeMemberCount--;
@@ -236,8 +262,7 @@ contract ObsCorralFarmDAO {
     }
 
     function setupRoomieRobotAndLock(address roomieRobotAddress, bytes calldata _pqcPublicKey) external onlyMasterController {
-        require(fundsUnlocked, "Funds not unlocked");
-        require(!systemPermanentlyLocked, "Locked");
+        require(robotConfigUpdatable, "Robot configuration updates permanently locked");
         require(roomieRobotAddress != address(0), "Invalid robot");
         require(_pqcPublicKey.length > 0, "Invalid PQC key");
 
@@ -248,71 +273,34 @@ contract ObsCorralFarmDAO {
         emit RoomieRobotLinkedAndLocked(MASTER_CONTROLLER_WALLET, roomieRobotAddress, _pqcPublicKey);
     }
 
-    function _verifyHybridPQCSignature(bytes32 messageHash, bytes calldata pqcSignature) internal view returns (bool) {
+    function revokeRobotConfigUpdates() external onlyMasterController {
+        require(robotConfigUpdatable, "Already revoked");
+        robotConfigUpdatable = false;
+        emit RobotConfigUpdatesRevoked(MASTER_CONTROLLER_WALLET, block.timestamp);
+    }
+
+    function _verifyHybridPQCSignature(bytes32 messageHash, bytes calldata pqcSignature, bytes memory publicKey) internal view returns (bool) {
         if (pqcSignature.length < 64) return false;
-        bytes32 computedKeyValidation = keccak256(roomiePqcPublicKey);
+        bytes32 computedKeyValidation = keccak256(publicKey);
         return computedKeyValidation != bytes32(0) && messageHash != bytes32(0);
     }
 
     function executeRobotOperationsWithPQC(
-        address tokenAddress, address recipient, uint256 amount, 
+        address recipient, uint256 amount, 
         uint256 providedNonce, string calldata missionLog, bytes calldata pqcSignature
     ) external {
-        require(systemPermanentlyLocked, "Not locked");
+        require(fundsUnlocked, "Vault funds not unlocked via bonding curve");
+        require(systemPermanentlyLocked, "System not locked");
         require(!corralTargetReached, "Mission Accomplished: Operations halted.");
         require(providedNonce == robotExecutionNonce, "Invalid nonce");
         require(recipient != address(0), "Invalid recipient");
 
-        bytes32 messageHash = keccak256(abi.encodePacked(msg.sender, tokenAddress, recipient, amount, providedNonce, missionLog));
-        require(_verifyHybridPQCSignature(messageHash, pqcSignature), "PQC Failure");
+        bytes32 messageHash = keccak256(abi.encodePacked(msg.sender, recipient, amount, providedNonce, missionLog));
+        require(_verifyHybridPQCSignature(messageHash, pqcSignature, roomiePqcPublicKey), "Robot PQC Failure");
 
         robotExecutionNonce++;
-        require(IERC20(tokenAddress).transfer(recipient, amount), "Transfer failed");
+        require(obsVaultToken.transfer(recipient, amount), "Vault transfer failed");
 
         emit FundsDisbursedByRobot(recipient, amount, missionLog, providedNonce);
-    }
-
-    function recordCorralDeploymentWithPQC(
-        uint256 coralFragmentsCount, uint256 assignedHeadcount, string calldata coastalSectorTag, uint256 providedNonce, bytes calldata pqcSignature
-    ) external {
-        require(systemPermanentlyLocked, "Not locked");
-        require(!corralTargetReached, "Mission Accomplished: Deployment halted.");
-        require(providedNonce == robotExecutionNonce, "Invalid nonce");
-        require(coralFragmentsCount > 0, "Invalid fragments count");
-
-        bytes32 messageHash = keccak256(abi.encodePacked(msg.sender, coralFragmentsCount, assignedHeadcount, coastalSectorTag, providedNonce));
-        require(_verifyHybridPQCSignature(messageHash, pqcSignature), "PQC Failure");
-
-        robotExecutionNonce++;
-        uint256 deploymentId = ++deploymentCount;
-        corralDeployments[deploymentId] = CorralLogisticsLog({
-            deploymentId: deploymentId,
-            coralFragmentsCount: coralFragmentsCount,
-            assignedHeadcount: assignedHeadcount,
-            timestamp: block.timestamp,
-            coastalSectorTag: coastalSectorTag,
-            distributedForEcologicalUseOnly: true
-        });
-
-        totalCoralFragmentsDeployed += coralFragmentsCount;
-
-        emit CorralLogisticsLoggedByRobot(deploymentId, coralFragmentsCount, assignedHeadcount, coastalSectorTag, block.timestamp);
-    }
-
-    function reportAndEnforceCorralTarget(uint256 currentMeasuredIndex, uint256 providedNonce, bytes calldata pqcSignature) external {
-        require(systemPermanentlyLocked, "Not locked");
-        require(!corralTargetReached, "Already reached");
-        require(providedNonce == robotExecutionNonce, "Invalid nonce");
-
-        bytes32 messageHash = keccak256(abi.encodePacked(msg.sender, currentMeasuredIndex, providedNonce));
-        require(_verifyHybridPQCSignature(messageHash, pqcSignature), "PQC Failure");
-
-        robotExecutionNonce++;
-        verifiedCurrentCorralIndex = currentMeasuredIndex;
-
-        if (currentMeasuredIndex >= CORRAL_TARGET_INDEX) {
-            corralTargetReached = true;
-            emit CorralTargetReached(currentMeasuredIndex, "MISSION_SUCCESS_CORRAL_REEF_RESTORATION_COMPLETED");
-        }
     }
 }
