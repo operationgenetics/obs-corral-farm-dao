@@ -1,68 +1,68 @@
-// SPDX-License-Identifier: AGPLv3-3.0
-pragma solidity ^0.8.24;
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
 
 import "forge-std/Test.sol";
-import "../contracts/ObsCorralFarmDAO.sol";
-
-contract MockBindingCurve is IBindingCurveToken {
-    uint256 public raisedDAI;
-    function setRaisedDAI(uint256 _raisedDAI) external { raisedDAI = _raisedDAI; }
-    function totalRaisedDAI() external view override returns (uint256) { return raisedDAI; }
-}
-
-contract MockERC20Vault is IERC20 {
-    mapping(address => uint256) public balances;
-    function mint(address to, uint256 amount) external { balances[to] += amount; }
-    function transfer(address recipient, uint256 amount) external override returns (bool) {
-        require(balances[msg.sender] >= amount, "Insufficient balance");
-        balances[msg.sender] -= amount;
-        balances[recipient] += amount;
-        return true;
-    }
-    function balanceOf(address account) external view override returns (uint256) { return balances[account]; }
-}
+import "../src/ObsCorralFarmDAO.sol";
 
 contract ObsCorralFarmDAOTest is Test {
     ObsCorralFarmDAO dao;
-    MockBindingCurve bindingCurve;
-    MockERC20Vault vaultToken;
-
-    address masterController = 0xaF570ce3b32D765b1236635B0f541a7487A1fB8e;
-    address roomieBot = address(0x888);
-    bytes initialDaoPqcKey = hex"feedfacefeedface";
-    bytes roomiePqcKey = hex"deadbeefdeadbeef";
+    address admin = 0xaF570ce3b32D765b1236635B0f541a7487A1fB8e;
+    address user = address(0x123);
 
     function setUp() public {
-        vaultToken = new MockERC20Vault();
-        bindingCurve = new MockBindingCurve();
-        dao = new ObsCorralFarmDAO(address(vaultToken), initialDaoPqcKey);
+        dao = new ObsCorralFarmDAO();
     }
 
-    function test_MemberJoinAndBurn() public {
-        address diver = address(0x222);
-        vm.prank(diver);
-        dao.joinDAO();
-        
-        (bool joined, bool active, , , ) = dao.members(diver);
-        assertTrue(joined);
-        assertTrue(active);
-        assertEq(dao.getVotingPower(diver), 100 * 10**18);
-
-        vm.prank(diver);
-        dao.burnMembership();
-        
-        (, bool activeAfterBurn, , , ) = dao.members(diver);
-        assertFalse(activeAfterBurn);
+    function testInitialState() public {
+        assertTrue(dao.spendingAuthorizedByRobot());
+        assertEq(dao.ADMIN_CONTROLLER(), admin);
+        assertEq(dao.OBS_TOKEN(), 0x2D8760e2877148d239a54952A458710553B2B54b);
     }
 
-    function test_MasterControllerRobotLockAndRevocation() public {
-        vm.startPrank(masterController);
-        dao.setupRoomieRobotAndLock(roomieBot, roomiePqcKey);
-        assertEq(dao.connectedRoomieRobotAddress(), roomieBot);
-        assertTrue(dao.systemPermanentlyLocked());
+    function testRobotHardwareSetupAndImmutability() public {
+        bytes memory mockPqcKey = hex"deadbeef";
 
-        dao.revokeRobotConfigUpdates();
-        assertFalse(dao.robotConfigUpdatable());
-        vm.stopPrank();
+        // Impersonate authorized admin controller
+        vm.prank(admin);
+        dao.setupRoomieRobotAndLock(mockPqcKey);
+        assertTrue(dao.robotInitialized());
+
+        // Test revocation to permanent immutability
+        vm.prank(admin);
+        dao.revokeAndUpdateToImmutable();
+        assertTrue(dao.immutabilityRevoked());
+
+        // Verify updates are blocked after immutability is locked
+        vm.prank(admin);
+        vm.expectRevert("DAO: Contract is permanently immutable");
+        dao.setupRoomieRobotAndLock(hex"11223344");
+    }
+
+    function testProposalThresholdRevertWithoutLp() public {
+        vm.prank(user);
+        vm.expectRevert("DAO: Requires 50 monthly LP tokens to propose");
+        dao.createProposal("Off-grid Solar Array Expansion");
+    }
+
+    function testRobotAuthorizationTimelock() public {
+        bytes memory mockPqcKey = hex"cafebabecafe";
+        vm.prank(admin);
+        dao.setupRoomieRobotAndLock(mockPqcKey);
+
+        // Try refreshing authorization before 2 months elapse
+        vm.prank(user);
+        vm.expectRevert("DAO: 2-month timeout not reached");
+        dao.refreshRobotAuthorization(hex"12345678");
+
+        // Fast forward 60 days
+        warpTime(60 days);
+
+        // Successful authorization refresh with valid even-nibble hex bytes
+        dao.refreshRobotAuthorization(hex"12345678");
+        assertTrue(dao.spendingAuthorizedByRobot());
+    }
+
+    function warpTime(uint256 duration) internal {
+        vm.warp(block.timestamp + duration);
     }
 }
