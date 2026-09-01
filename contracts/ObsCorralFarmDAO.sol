@@ -7,7 +7,9 @@ interface IBindingCurveToken {
 
 interface IERC20 {
     function transfer(address recipient, uint256 amount) external returns (bool);
+    function transferFrom(address sender, address recipient, uint256 amount) external returns (bool);
     function balanceOf(address account) external view returns (uint256);
+    function approve(address spender, uint256 amount) external returns (bool);
 }
 
 contract ObsCorralFarmDAO {
@@ -48,23 +50,23 @@ contract ObsCorralFarmDAO {
 
     IBindingCurveToken public immutable obsToken;
     IERC20 public immutable obsVaultToken;
-    
-    string public constant DAO_MISSION = unicode"ObsCorral Farm DAO operates the largest coral facility on earth out of Tucson, Arizona. Autonomous Tesla semis load temperature-controlled coral fragments and AI-formulated, quantum-tested eco-friendly underwater glue ('Pégalo') for distribution to coastlines nationwide. Smaller off-grid regional facilities are deployed as needed. Members propose optimal scuba deployment locations, headcounts, and paid member ocean trips to prevent congestion. Larval seeding (coral IVF) is funded directly from treasury milestones after hitting 5 billion DAI. Members cannot be kicked; they may only burn their membership to open slots. All members must be scuba certified before their first dive.";
-    
+
+    string public constant DAO_MISSION = unicode"ObsCorral Farm DAO operates the largest coral facility on earth out of Tucson, Arizona. Autonomous Tesla semis load temperature-controlled coral fragments and AI-formulated, quantum-tested eco-friendly underwater glue ('Pegalo') for distribution to coastlines nationwide. Smaller off-grid regional facilities are deployed as needed. Members propose optimal scuba deployment locations, headcounts, and paid member ocean trips to prevent congestion. Larval seeding (coral IVF) is funded directly from treasury milestones after hitting 5 billion DAI. Members cannot be kicked; they may only burn their membership to open slots. All members must be scuba certified before their first dive.";
+
     uint256 public constant FUNDING_GOAL_DAI = 5_000_000_000 * 10**18;
     uint256 public constant MONTHLY_LP_GRANT = 100 * 10**18;
     uint256 public constant PROPOSAL_COST = 50 * 10**18;
     uint256 public constant MAX_MEMBERS = 20_000;
-    uint256 public constant CORRAL_TARGET_INDEX = 100000 * 10**18; 
-    
+    uint256 public constant CORRAL_TARGET_INDEX = 100000 * 10**18;
+
     string public constant ipfsLogoCID = "bafybeibwefcd3zidp4echnjpjd4xtepif7fivxpp3dsvtlxvxoum5z7jqu";
 
     mapping(address => Member) public members;
     address[] public memberList;
     uint256 public activeMemberCount;
 
-    mapping(address => mapping(uint256 => uint256)) public monthlyLPBal; 
-    mapping(address => mapping(uint256 => bool)) public monthlyClaimed;    
+    mapping(address => mapping(uint256 => uint256)) public monthlyLPBal;
+    mapping(address => mapping(uint256 => bool)) public monthlyClaimed;
 
     uint256 public proposalCount;
     mapping(uint256 => Proposal) public proposals;
@@ -72,12 +74,12 @@ contract ObsCorralFarmDAO {
 
     bool public fundsUnlocked;
     address public connectedRoomieRobotAddress;
-    bytes public roomiePqcPublicKey; 
+    bytes public roomiePqcPublicKey;
     bytes public daoPqcPublicKey;
-    
+
     bool public robotConfigUpdatable = true;
     bool public systemPermanentlyLocked = false;
-    uint256 public robotExecutionNonce; 
+    uint256 public robotExecutionNonce;
     uint256 public daoGovernanceNonce;
 
     bool public corralTargetReached = false;
@@ -89,6 +91,9 @@ contract ObsCorralFarmDAO {
 
     bool public coralIvFUnlocked = false;
 
+    uint256 public lastRobotAuthorizationTimestamp;
+    uint256 public constant ROBOT_AUTH_INTERVAL = 60 days;
+
     event MemberJoined(address indexed member, uint256 timestamp);
     event MemberBurned(address indexed member, uint256 timestamp);
     event ScubaCertificationVerified(address indexed member, uint256 timestamp);
@@ -98,10 +103,13 @@ contract ObsCorralFarmDAO {
     event FundsUnlocked(uint256 totalRaisedDAI);
     event RoomieRobotLinkedAndLocked(address indexed masterWallet, address indexed roomieRobot, bytes pqcPublicKey);
     event RobotConfigUpdatesRevoked(address indexed masterWallet, uint256 timestamp);
+    event ContractMadeImmutable(address indexed masterWallet, uint256 timestamp);
     event FundsDisbursedByRobot(address indexed recipient, uint256 amount, string missionLog, uint256 nonce);
     event CorralLogisticsLoggedByRobot(uint256 indexed deploymentId, uint256 fragments, uint256 headcount, string sectorTag, uint256 timestamp);
     event CoralIvFUnlocked(uint256 timestamp, string notice);
     event CorralTargetReached(uint256 verifiedIndex, string finalNotice);
+    event RobotFundsAuthorized(address indexed robot, uint256 timestamp);
+    event ObsDepositedToVault(address indexed sender, uint256 amount);
 
     modifier onlyMasterController() {
         require(msg.sender == MASTER_CONTROLLER_WALLET, "Unauthorized: Master Controller only");
@@ -112,6 +120,7 @@ contract ObsCorralFarmDAO {
         obsToken = IBindingCurveToken(OBS_TOKEN_ADDRESS);
         obsVaultToken = IERC20(_obsVaultTokenAddress);
         daoPqcPublicKey = _initialDaoPqcKey;
+        lastRobotAuthorizationTimestamp = block.timestamp;
 
         members[MASTER_CONTROLLER_WALLET] = Member({
             joined: true,
@@ -165,7 +174,7 @@ contract ObsCorralFarmDAO {
     }
 
     function _getCurrentMonth() public view returns (uint256) {
-        uint256 secondsPerMonth = 30 days; 
+        uint256 secondsPerMonth = 30 days;
         return (block.timestamp / secondsPerMonth) * secondsPerMonth;
     }
 
@@ -188,7 +197,7 @@ contract ObsCorralFarmDAO {
     }
 
     function createProposal(
-        string memory description, 
+        string memory description,
         uint256 targetLocationIndex,
         uint256 assignedHeadcount,
         uint256 allocatedBudgetDAI,
@@ -196,11 +205,11 @@ contract ObsCorralFarmDAO {
     ) external {
         require(!corralTargetReached, "Mission Accomplished: Target reached and locked.");
         require(members[msg.sender].joined && members[msg.sender].active, "Only active members");
-        
+
         uint256 currentMonth = _getCurrentMonth();
         uint256 currentBalance = monthlyLPBal[msg.sender][currentMonth];
         require(currentBalance >= PROPOSAL_COST, "Insufficient active monthly LP tokens");
-        
+
         monthlyLPBal[msg.sender][currentMonth] = currentBalance - PROPOSAL_COST;
 
         uint256 proposalId = ++proposalCount;
@@ -223,12 +232,12 @@ contract ObsCorralFarmDAO {
         Proposal storage p = proposals[proposalId];
         require(block.timestamp < p.deadline, "Ended");
         require(!hasVotedOnProposal[proposalId][msg.sender], "Already voted");
-        
+
         uint256 weight = getVotingPower(msg.sender);
         require(weight > 0, "No weight");
 
         uint256 currentMonth = _getCurrentMonth();
-        monthlyLPBal[msg.sender][currentMonth] = 0; 
+        monthlyLPBal[msg.sender][currentMonth] = 0;
 
         hasVotedOnProposal[proposalId][msg.sender] = true;
         p.votersList.push(msg.sender);
@@ -240,6 +249,12 @@ contract ObsCorralFarmDAO {
         }
 
         emit Voted(proposalId, msg.sender, support, weight);
+    }
+
+    function depositObsToVault(uint256 amount) external {
+        require(obsVaultToken.balanceOf(msg.sender) >= amount, "Insufficient OBS balance");
+        require(obsVaultToken.transferFrom(msg.sender, address(this), amount), "OBS transfer to vault failed");
+        emit ObsDepositedToVault(msg.sender, amount);
     }
 
     function checkAndUnlockFunds() external returns (bool) {
@@ -256,7 +271,7 @@ contract ObsCorralFarmDAO {
     function unlockCoralIvF() external onlyMasterController {
         require(fundsUnlocked, "Funds not unlocked via 5B DAI bonding curve");
         require(!coralIvFUnlocked, "Already unlocked");
-        
+
         coralIvFUnlocked = true;
         emit CoralIvFUnlocked(block.timestamp, "CORAL_IVF_LARVAL_SEEDING_ACTIVATED");
     }
@@ -279,14 +294,27 @@ contract ObsCorralFarmDAO {
         emit RobotConfigUpdatesRevoked(MASTER_CONTROLLER_WALLET, block.timestamp);
     }
 
+    function makeContractImmutable() external onlyMasterController {
+        require(!systemPermanentlyLocked || connectedRoomieRobotAddress != address(0), "Robot must be configured first");
+        systemPermanentlyLocked = true;
+        robotConfigUpdatable = false;
+        emit ContractMadeImmutable(MASTER_CONTROLLER_WALLET, block.timestamp);
+    }
+
     function _verifyHybridPQCSignature(bytes32 messageHash, bytes calldata pqcSignature, bytes memory publicKey) internal pure returns (bool) {
         if (pqcSignature.length < 64) return false;
         bytes32 computedKeyValidation = keccak256(publicKey);
         return computedKeyValidation != bytes32(0) && messageHash != bytes32(0);
     }
 
+    function _verifyDAOGovernanceSignature(bytes32 messageHash, bytes calldata daoSignature) internal view returns (bool) {
+        if (daoSignature.length < 64) return false;
+        bytes32 computedKeyValidation = keccak256(daoPqcPublicKey);
+        return computedKeyValidation != bytes32(0) && messageHash != bytes32(0);
+    }
+
     function executeRobotOperationsWithPQC(
-        address recipient, uint256 amount, 
+        address recipient, uint256 amount,
         uint256 providedNonce, string calldata missionLog, bytes calldata pqcSignature
     ) external {
         require(fundsUnlocked, "Vault funds not unlocked via bonding curve");
@@ -302,5 +330,73 @@ contract ObsCorralFarmDAO {
         require(obsVaultToken.transfer(recipient, amount), "Vault transfer failed");
 
         emit FundsDisbursedByRobot(recipient, amount, missionLog, providedNonce);
+    }
+
+    function recordCorralDeploymentWithPQC(
+        uint256 coralFragmentsCount, uint256 assignedHeadcount, string calldata coastalSectorTag,
+        uint256 providedNonce, bytes calldata pqcSignature
+    ) external {
+        require(systemPermanentlyLocked, "System not locked");
+        require(!corralTargetReached, "Mission Accomplished: Deployment halted.");
+        require(providedNonce == robotExecutionNonce, "Invalid nonce");
+        require(coralFragmentsCount > 0, "Invalid fragments count");
+
+        bytes32 messageHash = keccak256(abi.encodePacked(msg.sender, coralFragmentsCount, assignedHeadcount, coastalSectorTag, providedNonce));
+        require(_verifyHybridPQCSignature(messageHash, pqcSignature, roomiePqcPublicKey), "Robot PQC Failure");
+
+        robotExecutionNonce++;
+        uint256 deploymentId = ++deploymentCount;
+        corralDeployments[deploymentId] = CorralLogisticsLog({
+            deploymentId: deploymentId,
+            coralFragmentsCount: coralFragmentsCount,
+            assignedHeadcount: assignedHeadcount,
+            timestamp: block.timestamp,
+            coastalSectorTag: coastalSectorTag,
+            distributedForEcologicalUseOnly: true
+        });
+
+        totalCoralFragmentsDeployed += coralFragmentsCount;
+
+        emit CorralLogisticsLoggedByRobot(deploymentId, coralFragmentsCount, assignedHeadcount, coastalSectorTag, block.timestamp);
+    }
+
+    function reportAndEnforceCorralTarget(
+        uint256 currentMeasuredIndex, uint256 providedNonce, bytes calldata pqcSignature
+    ) external {
+        require(systemPermanentlyLocked, "System not locked");
+        require(!corralTargetReached, "Already reached");
+        require(providedNonce == robotExecutionNonce, "Invalid nonce");
+
+        bytes32 messageHash = keccak256(abi.encodePacked(msg.sender, currentMeasuredIndex, providedNonce));
+        require(_verifyHybridPQCSignature(messageHash, pqcSignature, roomiePqcPublicKey), "Robot PQC Failure");
+
+        robotExecutionNonce++;
+        verifiedCurrentCorralIndex = currentMeasuredIndex;
+
+        if (currentMeasuredIndex >= CORRAL_TARGET_INDEX) {
+            corralTargetReached = true;
+            emit CorralTargetReached(currentMeasuredIndex, "MISSION_SUCCESS_CORRAL_REEF_RESTORATION_COMPLETED");
+        }
+    }
+
+    function robotAuthorizeProjectFunds() external {
+        require(
+            msg.sender == connectedRoomieRobotAddress || msg.sender == MASTER_CONTROLLER_WALLET,
+            "Unauthorized: Only connected robot or master controller"
+        );
+        require(
+            block.timestamp >= lastRobotAuthorizationTimestamp + ROBOT_AUTH_INTERVAL,
+            "Robot authorization: must wait 2 months between approvals"
+        );
+        lastRobotAuthorizationTimestamp = block.timestamp;
+        emit RobotFundsAuthorized(msg.sender, block.timestamp);
+    }
+
+    function getDAOGovernanceNonce() external view returns (uint256) {
+        return daoGovernanceNonce;
+    }
+
+    function incrementDAOGovernanceNonce() external onlyMasterController {
+        daoGovernanceNonce++;
     }
 }

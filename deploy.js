@@ -4,12 +4,15 @@ const QRCode = require("qrcode-terminal");
 const fs = require("fs");
 const path = require("path");
 
-const contractArtifactPath = path.join(__dirname, "out/CoralFarmDAO.sol/CoralFarmDAO.json");
+const contractArtifactPath = path.join(__dirname, "out/ObsCorralFarmDAO.sol/ObsCorralFarmDAO.json");
 if (!fs.existsSync(contractArtifactPath)) {
     console.error("Error: Contract artifact not found. Please run 'forge build' first.");
     process.exit(1);
 }
 const contractArtifact = JSON.parse(fs.readFileSync(contractArtifactPath, "utf8"));
+
+const OBS_TOKEN_ADDRESS = "0x2D8760e2877148d239a54952A458710553B2B54b";
+const INITIAL_DAO_PQC_KEY = "0x";
 
 async function main() {
     console.log("Initializing WalletConnect session for Arbitrum One (Chain ID: 42161)...");
@@ -22,7 +25,7 @@ async function main() {
             42161: "https://arb1.arbitrum.io/rpc"
         },
         metadata: {
-            name: "Coral Farm DAO Deployment",
+            name: "ObsCorral Farm DAO Deployment",
             description: "Off-Grid PQC DAO Deployment on Arbitrum One",
             url: "https://obscura.network",
             icons: ["https://avatars.githubusercontent.com/u/37784886"]
@@ -55,11 +58,10 @@ async function main() {
         signer
     );
 
-    console.log("Deploying CoralFarmDAO to Arbitrum One... Please approve in MetaMask mobile.");
+    console.log("Deploying ObsCorralFarmDAO to Arbitrum One... Please approve in MetaMask mobile.");
 
-    // Using standard ethers contract factory deployment with explicit gas limit override
-    const contract = await factory.deploy({
-        gasLimit: 3500000
+    const contract = await factory.deploy(OBS_TOKEN_ADDRESS, INITIAL_DAO_PQC_KEY, {
+        gasLimit: 5000000
     });
 
     const txResponse = contract.deploymentTransaction();
@@ -71,8 +73,15 @@ async function main() {
 
     console.log(`\n==========================================`);
     console.log(`Deployment Successful on Arbitrum One!`);
-    console.log(`CoralFarmDAO Address: ${contractAddress}`);
+    console.log(`ObsCorralFarmDAO Address: ${contractAddress}`);
     console.log(`==========================================\n`);
+    console.log(`Constructor used:`);
+    console.log(`  OBS Token: ${OBS_TOKEN_ADDRESS}`);
+    console.log(`  Initial DAO PQC Key: ${INITIAL_DAO_PQC_KEY}`);
+    console.log(`\nNext steps:`);
+    console.log(`  1. Call setupRoomieRobotAndLock(robotAddress, pqcPublicKey) to configure robot`);
+    console.log(`  2. Call revokeRobotConfigUpdates() when robot hardware is ready`);
+    console.log(`  3. Call makeContractImmutable() to lock the contract permanently`);
 
     await wcProvider.disconnect();
     process.exit(0);
