@@ -1,15 +1,17 @@
 {
-  "name": "coral-farm-dao",
+  "name": "obs-corral-farm-dao",
   "version": "1.0.0",
-  "description": "**Foundry is a blazing fast, portable and modular toolkit for Ethereum application development written in Rust.**",
-  "main": "index.js",
-  "directories": {
-    "lib": "lib",
-    "test": "test"
-  },
+  "description": "Off-grid coral restoration DAO on Arbitrum One with hybrid PQC robot custody",
+  "private": true,
+  "type": "commonjs",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "build": "forge build --sizes",
+    "test": "forge test -vv",
+    "deploy": "forge build && node deploy.js"
   },
-  "keywords": [],
-  "type": "commonjs"
+  "dependencies": {
+    "@walletconnect/ethereum-provider": "^2.17.0",
+    "ethers": "^6.13.0",
+    "qrcode-terminal": "^0.12.0"
+  }
 }
