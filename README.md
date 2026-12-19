@@ -5,14 +5,14 @@ humanoid robot's hybrid post-quantum MCU.
 
 - Canonical contract: **`src/ObsCorralFarmDAO.sol`** (this is the only contract; there are no others)
 - Tests: `test/ObsCorralFarmDAO.t.sol` — **57 tests, all passing** (incl. 2 fuzz suites @ 2,000 runs)
-- Static analysis: **Slither clean** at medium+ severity
-- Runtime size: **15,151 B** of the 24,576 B EIP-170 limit
+- Runtime size: **15,125 B** of the 24,576 B EIP-170 limit
 
 ## Hardcoded addresses
 
 | Role | Address |
 |---|---|
-| OBS token — bonding-curve oracle **and** vault asset | `0xa473BdD164F992717Bdbd5F7e10F168C7Ad5D7B0` |
+| OBS token ($0BS) — bonding-curve oracle **and** vault asset | `0x0EBa7906FbEF9cba9B18A25e407A004A7dd9eAc8` |
+| Pqcwots PQC verifier (wired at deploy) | `0x13C5E242e0dE4edB17Eba6eB466Fb8Cda6440c92` |
 | Master controller — robot setup, then sealing | `0xaF570ce3b32D765b1236635B0f541a7487A1fB8e` |
 
 ## Deploy
@@ -30,7 +30,7 @@ the size limit.
 
 ## Operator runbook
 
-All three steps are signed by `0xaF57…fB8e`.
+All steps are signed by `0xaF57…fB8e`.
 
 1. **`setupRoomieRobotAndLock(robot, ecdsaPubKey, pqcPubKey)`** — callable the moment
    the contract is deployed, with placeholder keys. Re-callable any number of times.
@@ -38,7 +38,9 @@ All three steps are signed by `0xaF57…fB8e`.
    MCU is fully retired (deauthorized, all its PQC keys deactivated) in the same call.
    The 64-byte ECDSA public key must hash to the robot address, so a mismatched key
    cannot be bound.
-2. **`setPQCVerifier(verifier)`** — optional, pre-seal only. See *PQC verification* below.
+2. **`setPQCVerifier(verifier)`** — optional, pre-seal only. The Pqcwots verifier is
+   already wired at deploy; this only changes it (or disables it to `address(0)` for
+   commit-reveal mode) before sealing.
 3. **`revokeUpdatesAndSealForever()`** — **irreversible.** Sets `sealedForever`. After
    this the master wallet has no powers at all and no key can ever be rotated.
 
@@ -85,15 +87,17 @@ public key must hash to a registered, still-active key bound to that signer.
 
 The PQC signature itself is checked one of two ways:
 
-- **Verifier installed** (`setPQCVerifier`): `IPQCVerifier.verify()` is called natively
-  on chain. Full ML-DSA/Dilithium verification in EVM bytecode is not gas-viable today,
-  so this hook is where a precompile or an optimized verifier gets plugged in.
-- **No verifier** (default): a **commit–reveal** binding. The signer publishes
+- **Verifier installed** (default): `IPQCVerifier.verify()` is called natively on chain.
+  The Pqcwots verifier is wired at deploy (`0x13C5E242e0dE4edB17Eba6eB466Fb8Cda6440c92`).
+  Full ML-DSA/Dilithium verification in EVM bytecode is not gas-viable today, so this
+  hook is where a precompile or an optimized verifier gets plugged in.
+- **No verifier** (`setPQCVerifier(address(0))`, pre-seal only): a **commit–reveal**
+  binding. The signer publishes
   `keccak256(signer, messageHash, keccak256(pqcSig), keccak256(pqcPubKey))` in an
   earlier block, then reveals. The commitment is blinded, single-use, and binds that
   exact signature to that exact message, signer and key.
 
-Choose before sealing: the verifier can only be installed pre-seal.
+Choose before sealing: the verifier can only be changed pre-seal.
 
 ## Off-grid
 

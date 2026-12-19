@@ -31,8 +31,11 @@ contract ObsCorralFarmDAO {
                           HARDCODED ADDRESSES
     //////////////////////////////////////////////////////////////*/
 
-    /// @notice OBS token. Serves as BOTH the bonding-curve oracle and the vault asset.
-    address public constant OBS_TOKEN = 0xa473BdD164F992717Bdbd5F7e10F168C7Ad5D7B0;
+    /// @notice OBS token ($0BS). Serves as BOTH the bonding-curve oracle and the vault asset.
+    address public constant OBS_TOKEN = 0x0EBa7906FbEF9cba9B18A25e407A004A7dd9eAc8;
+
+    /// @notice Default Pqcwots PQC verifier (ML-DSA / Dilithium-style) wired at deploy.
+    address public constant DEFAULT_PQC_VERIFIER = 0x13C5E242e0dE4edB17Eba6eB466Fb8Cda6440c92;
 
     /// @notice The only wallet that may configure the robot, and only until sealing.
     address public constant MASTER_CONTROLLER_WALLET = 0xaF570ce3b32D765b1236635B0f541a7487A1fB8e;
@@ -288,6 +291,8 @@ contract ObsCorralFarmDAO {
     /// @dev Zero arguments by design. Deployment needs only the file path + a signature.
     constructor() {
         lastRobotAuthAt = block.timestamp;
+        pqcVerifier = IPQCVerifier(DEFAULT_PQC_VERIFIER);
+        emit PQCVerifierSet(DEFAULT_PQC_VERIFIER);
         _enroll(MASTER_CONTROLLER_WALLET);
         members[MASTER_CONTROLLER_WALLET].scubaCertified = true;
     }
@@ -557,8 +562,9 @@ contract ObsCorralFarmDAO {
         emit RobotConfigured(robot, keccak256(pqcPubKey));
     }
 
+    /// @notice Set or replace the PQC verifier pre-seal. Pass address(0) to fall back
+    ///         to commit-reveal mode (no on-chain verifier).
     function setPQCVerifier(address verifier) external onlyMaster {
-        if (verifier == address(0)) revert BadParams();
         pqcVerifier = IPQCVerifier(verifier);
         emit PQCVerifierSet(verifier);
     }

@@ -147,9 +147,11 @@ contract ReentrantOBS {
 contract ObsCorralFarmDAOTest is Test {
     ObsCorralFarmDAO dao;
     MockOBS obs;
+    MockPQCVerifier pqc;
 
     address constant MASTER = 0xaF570ce3b32D765b1236635B0f541a7487A1fB8e;
-    address constant OBS_ADDR = 0xa473BdD164F992717Bdbd5F7e10F168C7Ad5D7B0;
+    address constant OBS_ADDR = 0x0EBa7906FbEF9cba9B18A25e407A004A7dd9eAc8;
+    address constant VERIFIER_ADDR = 0x13C5E242e0dE4edB17Eba6eB466Fb8Cda6440c92;
 
     Vm.Wallet robotW;
     address robot;
@@ -170,6 +172,12 @@ contract ObsCorralFarmDAOTest is Test {
         MockOBS impl = new MockOBS();
         vm.etch(OBS_ADDR, address(impl).code);
         obs = MockOBS(OBS_ADDR);
+
+        // Put a mock PQC verifier at the hardcoded default verifier address.
+        MockPQCVerifier vImpl = new MockPQCVerifier();
+        vm.etch(VERIFIER_ADDR, address(vImpl).code);
+        pqc = MockPQCVerifier(VERIFIER_ADDR);
+        pqc.set(true);
 
         dao = new ObsCorralFarmDAO();
 
@@ -257,6 +265,8 @@ contract ObsCorralFarmDAOTest is Test {
 
     function test_HardcodedAddressesAndRules() public view {
         assertEq(dao.OBS_TOKEN(), OBS_ADDR, "OBS token address");
+        assertEq(dao.DEFAULT_PQC_VERIFIER(), VERIFIER_ADDR, "default PQC verifier");
+        assertEq(address(dao.pqcVerifier()), VERIFIER_ADDR, "verifier wired at deploy");
         assertEq(dao.MASTER_CONTROLLER_WALLET(), MASTER, "master wallet");
         assertEq(address(dao.CURVE()), OBS_ADDR, "bonding curve == OBS token");
         assertEq(address(dao.VAULT_TOKEN()), OBS_ADDR, "vault asset == OBS token");
@@ -578,7 +588,13 @@ contract ObsCorralFarmDAOTest is Test {
     /*//////////////////// hybrid PQC signatures ////////////////////*/
 
     function test_HybridSignatureAcceptedViaCommitReveal() public {
-        _seal();
+        _setupRobot();
+        // Explicitly disable on-chain verifier to exercise commit-reveal fallback.
+        vm.prank(MASTER);
+        dao.setPQCVerifier(address(0));
+        vm.prank(MASTER);
+        dao.revokeUpdatesAndSealForever();
+
         vm.warp(vm.getBlockTimestamp() + 61 days);
         uint256 n = dao.robotNonce();
         dao.robotAuthorizeSpending(n, _sigFor(_authHash(n)));
@@ -641,18 +657,28 @@ contract ObsCorralFarmDAOTest is Test {
         dao.robotAuthorizeSpending(n, _hybrid(h, PQC_SIG, foreign));
     }
 
-    /// @dev Reveal without a prior-block commitment must fail.
+    /// @dev Reveal without a prior-block commitment must fail (commit-reveal mode).
     function test_RevealWithoutCommitmentIsRejected() public {
-        _seal();
+        _setupRobot();
+        vm.prank(MASTER);
+        dao.setPQCVerifier(address(0));
+        vm.prank(MASTER);
+        dao.revokeUpdatesAndSealForever();
+
         vm.warp(vm.getBlockTimestamp() + 61 days);
         uint256 n = dao.robotNonce();
         vm.expectRevert(ObsCorralFarmDAO.PQCFailed.selector);
         dao.robotAuthorizeSpending(n, _hybrid(_authHash(n), PQC_SIG, PQC_KEY));
     }
 
-    /// @dev Committing and revealing in the SAME block must fail.
+    /// @dev Committing and revealing in the SAME block must fail (commit-reveal mode).
     function test_SameBlockCommitRevealIsRejected() public {
-        _seal();
+        _setupRobot();
+        vm.prank(MASTER);
+        dao.setPQCVerifier(address(0));
+        vm.prank(MASTER);
+        dao.revokeUpdatesAndSealForever();
+
         vm.warp(vm.getBlockTimestamp() + 61 days);
         uint256 n = dao.robotNonce();
         bytes32 h = _authHash(n);
