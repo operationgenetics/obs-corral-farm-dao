@@ -150,8 +150,8 @@ contract ObsCorralFarmDAOTest is Test {
     MockPQCVerifier pqc;
 
     address constant MASTER = 0xaF570ce3b32D765b1236635B0f541a7487A1fB8e;
-    address constant OBS_ADDR = 0x0EBa7906FbEF9cba9B18A25e407A004A7dd9eAc8;
-    address constant VERIFIER_ADDR = 0x13C5E242e0dE4edB17Eba6eB466Fb8Cda6440c92;
+    address constant OBS_ADDR = 0x57f77AeD5605Be539C055A56fB267D38d794Ec4A;
+    address constant VERIFIER_ADDR = 0x5158443984BC23AAEdcc920Ee39e3f2fEA1E4588;
 
     Vm.Wallet robotW;
     address robot;
@@ -319,6 +319,17 @@ contract ObsCorralFarmDAOTest is Test {
         dao.joinDAO();
     }
 
+    /// @dev The ABI says joinDAO() is non-payable and the bytecode agrees: any
+    ///      attached ETH reverts. Callers (UI included) must send value 0.
+    function test_JoinDAORejectsETH() public {
+        vm.deal(alice, 1 ether);
+        vm.prank(alice);
+        (bool ok,) = address(dao).call{value: 1 wei}(abi.encodeWithSignature("joinDAO()"));
+        assertFalse(ok, "joinDAO must reject ETH");
+        (bool joined,,,) = dao.members(alice);
+        assertFalse(joined, "rejected call must not enroll");
+    }
+
     function test_MaxMembersEnforced() public {
         // activeMemberCount lives in slot 2; 20k real joins would blow the gas budget
         vm.store(address(dao), bytes32(uint256(2)), bytes32(dao.MAX_MEMBERS()));
@@ -439,6 +450,65 @@ contract ObsCorralFarmDAOTest is Test {
         uint256 id = _passedProposal(ObsCorralFarmDAO.Category.Reef, 0, 0);
         (,,,, bool passed,,,,,,,,,) = dao.proposals(id);
         assertTrue(passed, "quorum + majority");
+    }
+
+    /// @dev Regression: ProposalCreated and Voted are LOG3 (2 indexed topics).
+    ///      Off-chain decoders key off these topic slots, not stale ABI flags.
+    function test_ProposalAndVoteEventsEmitTwoIndexedTopics() public {
+        _join(alice);
+        vm.recordLogs();
+        vm.prank(alice);
+        uint256 id = dao.createProposal("p", ObsCorralFarmDAO.Category.Reef, payee, 1, 10, 1e18, 2, 7);
+        vm.prank(alice);
+        dao.vote(id, true, 10e18);
+
+        bytes32 createSig = keccak256("ProposalCreated(uint256,address,uint8,uint256,uint256)");
+        bytes32 voteSig = keccak256("Voted(uint256,address,bool,uint256)");
+        bool sawCreate;
+        bool sawVote;
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i; i < logs.length; ++i) {
+            Vm.Log memory l = logs[i];
+            if (l.topics[0] == createSig) {
+                sawCreate = true;
+                assertEq(l.topics.length, 3, "ProposalCreated is LOG3");
+                assertEq(uint256(l.topics[1]), id, "id in topic1");
+                assertEq(address(uint160(uint256(l.topics[2]))), alice, "proposer in topic2");
+            } else if (l.topics[0] == voteSig) {
+                sawVote = true;
+                assertEq(l.topics.length, 3, "Voted is LOG3");
+                assertEq(uint256(l.topics[1]), id, "id in topic1");
+                assertEq(address(uint160(uint256(l.topics[2]))), alice, "voter in topic2");
+            }
+        }
+        assertTrue(sawCreate && sawVote, "both events emitted");
+    }
+
+    /// @dev Regression: finalization is a LOG2 event whose topic1 is the proposal id,
+    ///      so an API can flip the proposal from open to finalized unambiguously.
+    function test_FinalizeEventCarriesIdAndLifecycleFlip() public {
+        _join(alice);
+        uint256 id = _openProposal(alice);
+        _join(bob);
+        vm.prank(bob);
+        dao.vote(id, true, 100e18);
+        vm.warp(vm.getBlockTimestamp() + 8 days);
+
+        vm.recordLogs();
+        dao.finalizeProposal(id);
+        bytes32 sig = keccak256("ProposalFinalized(uint256,bool,uint256,uint256,uint256)");
+        bool saw;
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].topics[0] == sig) {
+                saw = true;
+                assertEq(logs[i].topics.length, 2, "ProposalFinalized is LOG2");
+                assertEq(uint256(logs[i].topics[1]), id, "id in topic1");
+            }
+        }
+        assertTrue(saw, "finalize event emitted");
+        (,,, bool finalized, bool passed,,,,,,,,,) = dao.proposals(id);
+        assertTrue(finalized && passed, "lifecycle finalized with a passing vote");
     }
 
     function test_HeadcountCappedForCongestion() public {

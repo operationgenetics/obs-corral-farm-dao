@@ -32,10 +32,10 @@ contract ObsCorralFarmDAO {
     //////////////////////////////////////////////////////////////*/
 
     /// @notice OBS token ($0BS). Serves as BOTH the bonding-curve oracle and the vault asset.
-    address public constant OBS_TOKEN = 0x0EBa7906FbEF9cba9B18A25e407A004A7dd9eAc8;
+    address public constant OBS_TOKEN = 0x57f77AeD5605Be539C055A56fB267D38d794Ec4A;
 
     /// @notice Default Pqcwots PQC verifier (ML-DSA / Dilithium-style) wired at deploy.
-    address public constant DEFAULT_PQC_VERIFIER = 0x13C5E242e0dE4edB17Eba6eB466Fb8Cda6440c92;
+    address public constant DEFAULT_PQC_VERIFIER = 0x5158443984BC23AAEdcc920Ee39e3f2fEA1E4588;
 
     /// @notice The only wallet that may configure the robot, and only until sealing.
     address public constant MASTER_CONTROLLER_WALLET = 0xaF570ce3b32D765b1236635B0f541a7487A1fB8e;
@@ -238,10 +238,19 @@ contract ObsCorralFarmDAO {
     event MembershipBurned(address indexed member);
     event ScubaCertified(address indexed member, address indexed attestedBy);
     event LPIssued(address indexed member, uint256 indexed month, uint256 amount);
+
+    /// @dev Topic layout (LOG3): topic0 = signature, topic1 = id, topic2 = proposer;
+    ///      data = abi.encode(category, budgetOBS, deadline). Off-chain decoders MUST use
+    ///      this layout, not an ABI whose `indexed` flags happen to be stale.
     event ProposalCreated(
         uint256 indexed id, address indexed proposer, Category category, uint256 budgetOBS, uint256 deadline
     );
+
+    /// @dev Topic layout (LOG3): topic1 = id, topic2 = voter; data = abi.encode(support, weight).
     event Voted(uint256 indexed id, address indexed voter, bool support, uint256 weight);
+
+    /// @dev Topic layout (LOG2): topic1 = id; data = abi.encode(passed, forVotes, againstVotes, quorum).
+    ///      Finalization is the lifecycle transition off-chain APIs must mirror.
     event ProposalFinalized(uint256 indexed id, bool passed, uint256 forVotes, uint256 againstVotes, uint256 quorum);
     event TripEnrolled(uint256 indexed proposalId, address indexed member, uint256 seat);
     event VaultDeposit(address indexed from, uint256 amount);
@@ -301,6 +310,8 @@ contract ObsCorralFarmDAO {
                               MEMBERSHIP
     //////////////////////////////////////////////////////////////*/
 
+    /// @notice Non-payable: membership costs LP, never ETH. Sending value reverts,
+    ///         so callers (UI included) must send `value: 0`.
     function joinDAO() external {
         _enroll(msg.sender);
     }

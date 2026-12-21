@@ -4,15 +4,15 @@ Off-grid coral restoration DAO for **Arbitrum One**, with treasury custody gated
 humanoid robot's hybrid post-quantum MCU.
 
 - Canonical contract: **`src/ObsCorralFarmDAO.sol`** (this is the only contract; there are no others)
-- Tests: `test/ObsCorralFarmDAO.t.sol` — **57 tests, all passing** (incl. 2 fuzz suites @ 2,000 runs)
+- Tests: `test/ObsCorralFarmDAO.t.sol` — **60 tests, all passing** (incl. 2 fuzz suites @ 2,000 runs), plus 8 backend decoder tests
 - Runtime size: **15,125 B** of the 24,576 B EIP-170 limit
 
 ## Hardcoded addresses
 
 | Role | Address |
 |---|---|
-| OBS token ($0BS) — bonding-curve oracle **and** vault asset | `0x0EBa7906FbEF9cba9B18A25e407A004A7dd9eAc8` |
-| Pqcwots PQC verifier (wired at deploy) | `0x13C5E242e0dE4edB17Eba6eB466Fb8Cda6440c92` |
+| OBS token ($0BS) — bonding-curve oracle **and** vault asset | `0x57f77AeD5605Be539C055A56fB267D38d794Ec4A` |
+| Pqcwots PQC verifier (wired at deploy) | `0x5158443984BC23AAEdcc920Ee39e3f2fEA1E4588` |
 | Master controller — robot setup, then sealing | `0xaF570ce3b32D765b1236635B0f541a7487A1fB8e` |
 
 ## Deploy
@@ -88,7 +88,7 @@ public key must hash to a registered, still-active key bound to that signer.
 The PQC signature itself is checked one of two ways:
 
 - **Verifier installed** (default): `IPQCVerifier.verify()` is called natively on chain.
-  The Pqcwots verifier is wired at deploy (`0x13C5E242e0dE4edB17Eba6eB466Fb8Cda6440c92`).
+  The Pqcwots verifier is wired at deploy (`0x5158443984BC23AAEdcc920Ee39e3f2fEA1E4588`).
   Full ML-DSA/Dilithium verification in EVM bytecode is not gas-viable today, so this
   hook is where a precompile or an optimized verifier gets plugged in.
 - **No verifier** (`setPQCVerifier(address(0))`, pre-seal only): a **commit–reveal**
@@ -102,9 +102,34 @@ Choose before sealing: the verifier can only be changed pre-seal.
 ## Off-grid
 
 Deployment needs a WalletConnect relay and an Arbitrum RPC endpoint and nothing else —
-no hosted backend, no API keys, no indexer. Point `ARBITRUM_RPC` at your own node to
-run against local infrastructure. All physical infrastructure constants specify solar,
-battery storage and atmospheric water generation.
+no hosted backend, no API keys. Point `ARBITRUM_RPC` at your own node to run against
+local infrastructure. All physical infrastructure constants specify solar, battery
+storage and atmospheric water generation.
+
+## Backend (optional event indexer / API)
+
+`backend/` is a small, dependency-light Node/ethers module for consumers that want to
+serve proposal state from chain logs. It does **not** trust the ABI's `indexed` flags:
+it decodes each corral event by its **topic layout** (derived from the emitted bytecode).
+
+| Event | Log | topic1 | topic2 | data |
+|---|---|---|---|---|
+| `ProposalCreated(uint256,address,uint8,uint256,uint256)` | LOG3 | `id` | `proposer` | `category, budgetOBS, deadline` |
+| `Voted(uint256,address,bool,uint256)` | LOG3 | `id` | `voter` | `support, weight` |
+| `ProposalFinalized(uint256,bool,uint256,uint256,uint256)` | LOG2 | `id` | — | `passed, forVotes, againstVotes, quorum` |
+
+`ProposalStore.applyLog()` folds logs into an API-shaped view; on `ProposalFinalized`
+it flips `status` from `open` to `finalized` and records `passed`, the final tally and
+quorum. `joinDAO()` is **non-payable** — send `value: 0`.
+
+```js
+const { decodeCorralLog, ProposalStore } = require("./backend");
+const store = new ProposalStore();
+store.applyLog(log);                // ProposalCreated / Voted / ProposalFinalized
+store.getProposal("42");            // status: "open" | "finalized", passed, votes, …
+```
+
+Run `npm run test:backend` for the decoder/lifecycle regression tests.
 
 ## Security posture
 
@@ -136,7 +161,8 @@ design. Run unsealed until the hardware is in hand and proven.
 ## Test
 
 ```bash
-forge test -vv                      # 57 tests
+forge test -vv                      # 60 contract tests
+npm run test:backend                # 8 event-decoder / lifecycle tests
 FOUNDRY_FUZZ_RUNS=2000 forge test   # deep fuzz
 slither src/ObsCorralFarmDAO.sol    # static analysis
 ```

@@ -6,7 +6,8 @@
   "type": "commonjs",
   "scripts": {
     "build": "forge build --sizes",
-    "test": "forge test -vv",
+    "test": "forge test -vv && npm run test:backend",
+    "test:backend": "node --test test/backend.test.js",
     "deploy": "forge build && node deploy.js"
   },
   "dependencies": {

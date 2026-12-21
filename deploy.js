@@ -49,6 +49,29 @@ async function main() {
     console.error("Refusing to deploy: constructor takes zero arguments.");
     process.exit(1);
   }
+
+  // The ABI handed to UIs/APIs must agree with the emitted bytecode: joinDAO must
+  // not advertise payable, and the corral events must expose the indexed topics
+  // actually logged (LOG3/LOG2). A stale ABI mis-maps the proposal id off-chain.
+  function assertAbiShape(abi) {
+    const join = abi.find((f) => f.type === "function" && f.name === "joinDAO");
+    if (!join || join.stateMutability !== "nonpayable") {
+      console.error("Refusing to deploy: joinDAO ABI must be nonpayable (no ETH).");
+      process.exit(1);
+    }
+    const expectedIndexed = { ProposalCreated: 2, Voted: 2, ProposalFinalized: 1 };
+    for (const [name, indexed] of Object.entries(expectedIndexed)) {
+      const event = abi.find((f) => f.type === "event" && f.name === name);
+      const actual = event ? event.inputs.filter((i) => i.indexed).length : -1;
+      if (actual !== indexed) {
+        console.error(
+          `Refusing to deploy: ${name} ABI has ${actual} indexed inputs, bytecode emits ${indexed}.`
+        );
+        process.exit(1);
+      }
+    }
+  }
+  assertAbiShape(artifact.abi);
   const runtimeBytes = (artifact.deployedBytecode?.object?.length ?? 2) / 2 - 1;
   if (runtimeBytes > 24576) {
     console.error(`Refusing to deploy: runtime size ${runtimeBytes} B exceeds 24576 B EIP-170 limit.`);
