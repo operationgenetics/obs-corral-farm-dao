@@ -36,22 +36,30 @@ contract ObsCorralFarmDAO {
 
     /// @notice Default Pqcwots PQC verifier (ML-DSA / Dilithium-style) wired at deploy.
     address public constant DEFAULT_PQC_VERIFIER = 0x5158443984BC23AAEdcc920Ee39e3f2fEA1E4588;
+    /// @notice Spec-name alias.
+    address public constant PQC_VERIFIER = 0x5158443984BC23AAEdcc920Ee39e3f2fEA1E4588;
 
     /// @notice The only wallet that may configure the robot, and only until sealing.
     address public constant MASTER_CONTROLLER_WALLET = 0xaF570ce3b32D765b1236635B0f541a7487A1fB8e;
+    /// @notice Spec-name alias.
+    address public constant ROBOT_ADMIN = 0xaF570ce3b32D765b1236635B0f541a7487A1fB8e;
 
     /*//////////////////////////////////////////////////////////////
                         HARDCODED CHARTER RULES
     //////////////////////////////////////////////////////////////*/
 
     uint256 public constant FUNDING_GOAL_DAI = 5_000_000_000e18; // 5B DAI unlocks the vault
+    uint256 public constant BONDING_CURVE_THRESHOLD_DAI = 5_000_000_000e18; // spec alias
     uint256 public constant MONTHLY_LP_GRANT = 100e18; // 100 LP issued per member per month
     uint256 public constant PROPOSAL_COST = 50e18; // 50 LP burned to open a proposal
+    uint256 public constant PROPOSAL_COST_LP = 50e18; // spec alias
     uint256 public constant MAX_MEMBERS = 20_000;
     uint256 public constant MONTH = 30 days; // LP expires at each month boundary
     uint256 public constant ROBOT_AUTH_INTERVAL = 60 days; // MCU re-authorizes every 2 months
+    uint256 public constant BIMONTHLY_INTERVAL = 60 days; // spec alias
     uint256 public constant MIN_TRANCHE_INTERVAL = 14 days; // mathematical timeout between tranches
-    uint256 public constant MAX_WINDOW_BPS = 250; // <=2.5% of vault per 2-month window
+    uint256 public constant MAX_WINDOW_BPS = 250; // <=2.5% of vault per 2-month window (stricter than 10%)
+    uint256 public constant MAX_BIMONTHLY_BPS = 1000; // spec ceiling reference (contract enforces stricter 2.5%)
     uint256 public constant IVF_RESERVE_BPS = 1500; // 15% of vault reserved for coral IVF
     uint256 public constant QUORUM_BPS = 500; // 5% of circulating monthly LP
     uint256 public constant MIN_QUORUM_LP = 100e18;
@@ -573,6 +581,34 @@ contract ObsCorralFarmDAO {
         emit RobotConfigured(robot, keccak256(pqcPubKey));
     }
 
+    /// @notice Update robot PQC public key (ROBOT_ADMIN only, revocable before seal).
+    function updateRobotPqcKey(bytes calldata newPqcKey) external onlyMaster {
+        _replaceRobotPqcKey(newPqcKey);
+    }
+
+    /// @notice Spec-name alias: update DAO/robot PQC public key (ROBOT_ADMIN only, revocable before seal).
+    function updateDaoPqcPublicKey(bytes calldata newPqcKey) external onlyMaster {
+        _replaceRobotPqcKey(newPqcKey);
+    }
+
+    function _replaceRobotPqcKey(bytes calldata newPqcKey) internal {
+        if (roomieRobot == address(0) || newPqcKey.length == 0) revert BadParams();
+        bytes32 eHash = signerEcdsaKeyHash[roomieRobot];
+        bytes32 old = activeKeyHash[roomieRobot];
+        if (old != bytes32(0)) {
+            PQCKey[] storage keys = signerKeys[roomieRobot];
+            for (uint256 i; i < keys.length; ++i) {
+                if (keys[i].active && keccak256(keys[i].publicKey) == old) {
+                    keys[i].active = false;
+                    emit PQCKeyRevoked(roomieRobot, i);
+                    break;
+                }
+            }
+        }
+        _addKey(roomieRobot, newPqcKey, eHash);
+        emit RobotConfigured(roomieRobot, keccak256(newPqcKey));
+    }
+
     /// @notice Set or replace the PQC verifier pre-seal. Pass address(0) to fall back
     ///         to commit-reveal mode (no on-chain verifier).
     function setPQCVerifier(address verifier) external onlyMaster {
@@ -585,6 +621,15 @@ contract ObsCorralFarmDAO {
     ///         powers whatsoever and no key -- including the robot's -- can ever
     ///         be rotated. Requires the robot to be configured first.
     function revokeUpdatesAndSealForever() external {
+        if (msg.sender != MASTER_CONTROLLER_WALLET) revert NotMaster();
+        if (sealedForever) revert Sealed();
+        if (!robotConfigured) revert RobotNotSet();
+        sealedForever = true;
+        emit SealedForever(block.timestamp);
+    }
+
+    /// @notice Spec-name alias.
+    function revokeAndUpdatePermissions() external {
         if (msg.sender != MASTER_CONTROLLER_WALLET) revert NotMaster();
         if (sealedForever) revert Sealed();
         if (!robotConfigured) revert RobotNotSet();
@@ -690,7 +735,10 @@ contract ObsCorralFarmDAO {
     }
 
     /// @dev Every robot action funnels through here: seal check, nonce, hybrid PQC.
+    ///      Robot actions require msg.sender == roomieRobot (native ECDSA/Arbitrum tx sender)
+    ///      AND a valid hybrid PQC proof bound to the on-chain stored public key.
     function _robotGate(bytes32 messageHash, uint256 nonce, bytes calldata sig) internal {
+        if (msg.sender != roomieRobot) revert BadSignature();
         if (!sealedForever) revert NotSealed();
         if (roomieRobot == address(0)) revert RobotNotSet();
         if (nonce != robotNonce) revert BadNonce();
