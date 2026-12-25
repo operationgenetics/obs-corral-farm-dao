@@ -9,6 +9,8 @@ pragma solidity ^0.8.24;
 
 interface IBondingCurve {
     function totalRaisedDAI() external view returns (uint256);
+    function totalDaiCollected() external view returns (uint256);
+    function daiReserve() external view returns (uint256);
 }
 
 interface IERC20 {
@@ -57,7 +59,7 @@ contract ObsCorralFarmDAO {
     uint256 public constant MONTH = 30 days; // LP expires at each month boundary
     uint256 public constant ROBOT_AUTH_INTERVAL = 60 days; // MCU re-authorizes every 2 months
     uint256 public constant BIMONTHLY_INTERVAL = 60 days; // spec alias
-    uint256 public constant MIN_TRANCHE_INTERVAL = 14 days; // mathematical timeout between tranches
+    uint256 public constant MIN_TRANCHE_INTERVAL = 60 days; // min 60-day interval between tranche authorizations/spends
     uint256 public constant MAX_WINDOW_BPS = 250; // <=2.5% of vault per 2-month window (stricter than 10%)
     uint256 public constant MAX_BIMONTHLY_BPS = 1000; // spec ceiling reference (contract enforces stricter 2.5%)
     uint256 public constant IVF_RESERVE_BPS = 1500; // 15% of vault reserved for coral IVF
@@ -523,18 +525,36 @@ contract ObsCorralFarmDAO {
         emit VaultDeposit(msg.sender, amount);
     }
 
+    /// @notice Reads real OBS bonding-curve DAI raised.
+    ///         Tries totalDaiCollected() then daiReserve() via staticcall/try-catch.
+    function bondingCurveRaised() public view returns (uint256 raised) {
+        (bool ok, bytes memory ret) = OBS_TOKEN.staticcall(abi.encodeWithSignature("totalDaiCollected()"));
+        if (ok && ret.length >= 32) {
+            raised = abi.decode(ret, (uint256));
+            if (raised > 0) return raised;
+        }
+        (ok, ret) = OBS_TOKEN.staticcall(abi.encodeWithSignature("daiReserve()"));
+        if (ok && ret.length >= 32) {
+            raised = abi.decode(ret, (uint256));
+            if (raised > 0) return raised;
+        }
+        // Legacy fallback for older OBS curve ABI
+        try CURVE.totalRaisedDAI() returns (uint256 legacy) {
+            if (legacy > raised) return legacy;
+        } catch {}
+        return raised;
+    }
+
     /// @notice Unlocks the vault once the OBS bonding curve has raised 5B DAI.
-    ///         Wrapped in try/catch so a curve that does not expose the selector
-    ///         can never brick the DAO.
+    ///         Uses real OBS bonding-curve API (totalDaiCollected/daiReserve). No fake deposits.
     function checkAndUnlockFunds() external returns (bool) {
         if (fundsUnlocked) return true;
-        try CURVE.totalRaisedDAI() returns (uint256 raised) {
-            if (raised >= FUNDING_GOAL_DAI) {
-                fundsUnlocked = true;
-                emit FundsUnlockedAtGoal(raised);
-                return true;
-            }
-        } catch {}
+        uint256 raised = bondingCurveRaised();
+        if (raised >= FUNDING_GOAL_DAI) {
+            fundsUnlocked = true;
+            emit FundsUnlockedAtGoal(raised);
+            return true;
+        }
         return false;
     }
 
