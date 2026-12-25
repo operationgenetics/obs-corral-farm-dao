@@ -611,6 +611,11 @@ contract ObsCorralFarmDAO {
         _replaceRobotPqcKey(newPqcKey);
     }
 
+    /// @notice Spec-name alias.
+    function updateRoomiePqcKey(bytes calldata newPqcKey) external onlyMaster {
+        _replaceRobotPqcKey(newPqcKey);
+    }
+
     function _replaceRobotPqcKey(bytes calldata newPqcKey) internal {
         if (roomieRobot == address(0) || newPqcKey.length == 0) revert BadParams();
         bytes32 eHash = signerEcdsaKeyHash[roomieRobot];
